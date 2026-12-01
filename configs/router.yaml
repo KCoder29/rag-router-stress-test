@@ -1,0 +1,37 @@
+# Laptop router. One training run is this file plus the script that reads it.
+# Questions stay in their original wording. Rewrites are a later test.
+
+data:
+  archive: data/raw/data.tar.gz
+  # Answering model that produced the labels. This is not the router.
+  label_model: flan_t5_xl
+  # 3,692 original questions: 1,292 silver outcomes plus 2,400 dataset-type fill-ins.
+  train_member: classifier/data/musique_hotpot_wiki2_nq_tqa_sqd/flan_t5_xl/binary_silver/train.json
+  # Built from the authors' test questions. Left out of our split.
+  excluded_member: classifier/data/musique_hotpot_wiki2_nq_tqa_sqd/flan_t5_xl/silver/valid.json
+
+split:
+  train: 0.70
+  validation: 0.15
+  test: 0.15
+  seed: 0
+  # Every label and every source dataset appears in each split.
+  stratify_by:
+    - label
+    - source
+
+router:
+  type: logistic_regression
+  embedding_model: sentence-transformers/all-MiniLM-L6-v2
+  normalize_embeddings: true
+  # A is about 11% of the rows. Balance so the rare class still affects the fit.
+  class_weight: balanced
+  # Tried on the validation split. The test split is scored once, after the choice.
+  C_grid: [0.1, 1.0, 10.0]
+  selection_metric: macro_f1
+  max_iter: 1000
+  seed: 0
+
+outputs:
+  questions: data/processed/questions.parquet
+  model_dir: models/logreg

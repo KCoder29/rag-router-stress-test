@@ -1,0 +1,23 @@
+{
+  "C": 10.0,
+  "validation_macro_f1": 0.5390129012770398,
+  "grid": [
+    {
+      "C": 0.1,
+      "validation_macro_f1": 0.5343597909877973
+    },
+    {
+      "C": 1.0,
+      "validation_macro_f1": 0.5372270629223477
+    },
+    {
+      "C": 10.0,
+      "validation_macro_f1": 0.5390129012770398
+    }
+  ],
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "normalize_embeddings": true,
+  "class_weight": "balanced",
+  "seed": 0,
+  "test_macro_f1": 0.5726517870207757
+}

@@ -1,0 +1,5 @@
+pyyaml
+pandas
+pyarrow
+scikit-learn
+sentence-transformers
