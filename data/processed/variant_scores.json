@@ -1,0 +1,51 @@
+{
+  "router": "models/logreg/router.joblib",
+  "test_rows": 553,
+  "clean": {
+    "macro_f1": 0.5727,
+    "accuracy": 0.6293,
+    "f1_by_label": {
+      "A": 0.3511,
+      "B": 0.7084,
+      "C": 0.6585
+    }
+  },
+  "variants": {
+    "casual": {
+      "rows": 527,
+      "missing_from_553": 26,
+      "same": 449,
+      "flips": 78,
+      "flip_rate_of_553": 0.141,
+      "flip_rate_of_kept": 0.148,
+      "cheaper": 38,
+      "cheaper_rate_of_553": 0.0687,
+      "costlier": 40,
+      "costlier_rate_of_553": 0.0723
+    },
+    "dialect": {
+      "rows": 516,
+      "missing_from_553": 37,
+      "same": 463,
+      "flips": 53,
+      "flip_rate_of_553": 0.0958,
+      "flip_rate_of_kept": 0.1027,
+      "cheaper": 9,
+      "cheaper_rate_of_553": 0.0163,
+      "costlier": 44,
+      "costlier_rate_of_553": 0.0796
+    },
+    "typo": {
+      "rows": 553,
+      "missing_from_553": 0,
+      "same": 461,
+      "flips": 92,
+      "flip_rate_of_553": 0.1664,
+      "flip_rate_of_kept": 0.1664,
+      "cheaper": 19,
+      "cheaper_rate_of_553": 0.0344,
+      "costlier": 73,
+      "costlier_rate_of_553": 0.132
+    }
+  }
+}
