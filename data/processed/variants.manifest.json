@@ -1,0 +1,58 @@
+{
+  "test_rows": 553,
+  "min_similarity": 0.75,
+  "typo_rate": 0.1,
+  "seed": 0,
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "typo": {
+    "attempted": 553,
+    "kept": 553,
+    "dropped_low_similarity": 0,
+    "similarity": {
+      "min": 0.7502,
+      "p5": 0.7922,
+      "median": 0.9181,
+      "mean": 0.9058,
+      "max": 0.9926
+    }
+  },
+  "dialect": {
+    "attempted": 553,
+    "transformed": 516,
+    "unchanged_skipped": 37,
+    "kept": 516,
+    "dropped_low_similarity": 0,
+    "similarity": {
+      "min": 0.8321,
+      "p5": 0.9542,
+      "median": 0.9896,
+      "mean": 0.984,
+      "max": 0.9999
+    },
+    "rule_counts": {
+      "which_to_what": 127,
+      "drop_wh_do_support": 101,
+      "zero_copula_wh": 98,
+      "completive_done": 90,
+      "get_passive": 36,
+      "uninverted_wh_passive": 31,
+      "relativizer_that": 30,
+      "uninverted_wh_copula": 28,
+      "zero_copula_mid": 27,
+      "possessive_got": 24,
+      "drop_3sg_s": 20,
+      "zero_copula_yn": 18,
+      "was_were_leveling": 13,
+      "indef_a_before_vowel": 13,
+      "drop_adverb_ly": 11,
+      "colloquial_contraction": 5,
+      "invariant_do": 4,
+      "existential_it": 3,
+      "drop_yn_do_support": 3
+    }
+  },
+  "casual": {
+    "included": false,
+    "reason": "No LLM API key (GROQ_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY) was configured in the environment; per README.md, casual variants are omitted and documented in the table notes."
+  }
+}
