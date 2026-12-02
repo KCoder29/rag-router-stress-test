@@ -12,6 +12,7 @@ import os
 import random
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -538,19 +539,87 @@ def detect_llm_config():
         return {
             "provider": "gemini",
             "api_key": os.environ["GEMINI_API_KEY"],
-            "model": os.environ.get("GEMINI_MODEL", "gemini-2.0-flash"),
+            "model": os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         }
     return None
 
 
-def rewrite_casual_llm(question, llm_cfg):
-    """Rephrase one question in casual everyday English using a configured LLM API."""
-    prompt = (
+def _casual_prompt(question):
+    return (
         "Rewrite the following question in casual, everyday conversational English "
         "while preserving its exact factual meaning, entities, and answer. "
         "Return only the rewritten question with no quotes or explanation.\n\n"
         f"Question: {question}"
     )
+
+
+def _clean_rewrite(text):
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    text = text.strip().strip('"').strip("'")
+    text = re.sub(
+        r"^(rewritten question|rewrite|question)\s*:\s*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return normalize_spaces(first)
+
+
+def _parse_retry_delay(err_body):
+    if not err_body:
+        return None
+    match = re.search(r'"retryDelay"\s*:\s*"([0-9]+(?:\.[0-9]+)?)s"', err_body)
+    if match:
+        return float(match.group(1))
+    return None
+
+
+def _post_json(url, payload, headers, timeout=45, max_attempts=6):
+    req = urllib.request.Request(url, data=payload, headers=headers)
+    last_error = None
+    for attempt in range(max_attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            if exc.code not in (429, 500, 503) or attempt == max_attempts - 1:
+                raise
+            delay = 2 ** attempt
+            if exc.code == 429:
+                body = ""
+                try:
+                    body = exc.read().decode("utf-8", errors="ignore")
+                except Exception:
+                    pass
+                parsed = _parse_retry_delay(body)
+                delay = max(parsed + 1.0 if parsed else 15.0 * (attempt + 1), delay)
+                delay = min(delay, 65.0)
+            time.sleep(delay)
+        except (TimeoutError, urllib.error.URLError) as exc:
+            last_error = exc
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(2 ** attempt)
+    raise last_error
+
+
+def _gemini_url(llm_cfg):
+    # Gemini generateContent REST API. The key stays in the query string
+    # because that is the documented generateContent auth for this endpoint.
+    return (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{llm_cfg['model']}:generateContent?key={llm_cfg['api_key']}"
+    )
+
+
+def rewrite_casual_llm(question, llm_cfg):
+    """Rephrase one question in casual everyday English using a configured LLM API."""
+    prompt = _casual_prompt(question)
     if llm_cfg["provider"] in ("groq", "openai"):
         payload = json.dumps(
             {
@@ -560,36 +629,60 @@ def rewrite_casual_llm(question, llm_cfg):
                 "max_tokens": 128,
             }
         ).encode("utf-8")
-        req = urllib.request.Request(
+        data = _post_json(
             llm_cfg["url"],
-            data=payload,
-            headers={
+            payload,
+            {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {llm_cfg['api_key']}",
             },
         )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        return normalize_spaces(data["choices"][0]["message"]["content"])
+        return _clean_rewrite(data["choices"][0]["message"]["content"])
 
-    # Gemini generateContent REST API
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{llm_cfg['model']}:generateContent?key={llm_cfg['api_key']}"
+    payload = json.dumps(
+        {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 256},
+        }
+    ).encode("utf-8")
+    data = _post_json(_gemini_url(llm_cfg), payload, {"Content-Type": "application/json"})
+    parts = data["candidates"][0]["content"].get("parts") or []
+    texts = [part["text"] for part in parts if part.get("text")]
+    if not texts:
+        raise ValueError("Gemini returned no text")
+    return _clean_rewrite(" ".join(texts))
+
+
+def rewrite_casual_batch_gemini(questions, llm_cfg):
+    """Rephrase a batch of questions in casual English via Gemini JSON output."""
+    prompt = (
+        "Rewrite each question below in casual, everyday conversational English "
+        "while preserving its exact factual meaning, entities, and answer. "
+        f"Return a JSON array of {len(questions)} strings in the exact same order.\n\n"
+        f"Questions:\n{json.dumps(list(questions), ensure_ascii=False)}"
     )
     payload = json.dumps(
         {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 128},
+            "generationConfig": {
+                "temperature": 0.3,
+                "maxOutputTokens": max(512, 128 * len(questions)),
+                "responseMimeType": "application/json",
+                "responseSchema": {"type": "ARRAY", "items": {"type": "STRING"}},
+            },
         }
     ).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=payload, headers={"Content-Type": "application/json"}
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    return normalize_spaces(text)
+    data = _post_json(_gemini_url(llm_cfg), payload, {"Content-Type": "application/json"})
+    parts = data["candidates"][0]["content"].get("parts") or []
+    texts = [part["text"] for part in parts if part.get("text")]
+    if not texts:
+        raise ValueError("Gemini returned no text for batch")
+    parsed = json.loads("".join(texts))
+    if not isinstance(parsed, list) or len(parsed) != len(questions):
+        raise ValueError(
+            f"Expected {len(questions)} rewrites from batch, got {type(parsed).__name__}"
+        )
+    return [_clean_rewrite(str(item)) for item in parsed]
 
 
 def load_test_questions(config):
@@ -620,6 +713,7 @@ def build_variants(
     typo_rate=DEFAULT_TYPO_RATE,
     seed=None,
     include_casual=True,
+    casual_only=False,
 ):
     if seed is None:
         seed = int(config["split"]["seed"])
@@ -632,6 +726,19 @@ def build_variants(
     orig_embs = embed_texts(originals, model, config)
 
     rows = []
+    prior_manifest = {}
+    if casual_only:
+        existing_path = ROOT / "data" / "processed" / "variants.parquet"
+        existing = pd.read_parquet(existing_path)
+        kept_existing = existing.loc[existing["variant_type"] != "casual"]
+        rows.extend(kept_existing.to_dict(orient="records"))
+        manifest_path = existing_path.with_suffix(".manifest.json")
+        if manifest_path.exists():
+            prior_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        print(
+            f"Keeping {len(kept_existing)} existing non-casual rows from {existing_path.name}"
+        )
+
     stats = {
         "test_rows": len(test),
         "min_similarity": float(min_similarity),
@@ -641,86 +748,92 @@ def build_variants(
     }
 
     # 1. Typo variants (~10% misspelled words, retried up to MAX_TYPO_ATTEMPTS if similarity < threshold)
-    typo_kept = []
-    typo_dropped = 0
-    for idx, (qid, orig) in enumerate(zip(ids, originals)):
-        best_cand = None
-        best_sim = -1.0
-        for attempt in range(MAX_TYPO_ATTEMPTS):
-            rng = random.Random(seed * 100000 + idx * 100 + attempt)
-            cand = make_typo_candidate(orig, rng, rate=typo_rate, attempt=attempt)
-            if cand == orig:
-                continue
-            cand_emb = embed_texts([cand], model, config)[0]
-            sim = float(np.dot(orig_embs[idx], cand_emb))
-            if sim > best_sim:
-                best_cand, best_sim = cand, sim
-            if sim >= min_similarity:
-                break
-        if best_cand is not None and best_sim >= min_similarity:
-            rows.append(
-                {
-                    "id": qid,
-                    "variant_type": "typo",
-                    "question": best_cand,
-                    "similarity": round(best_sim, 6),
-                }
-            )
-            typo_kept.append(best_sim)
-        else:
-            typo_dropped += 1
-
-    stats["typo"] = {
-        "attempted": len(originals),
-        "kept": len(typo_kept),
-        "dropped_low_similarity": typo_dropped,
-        "similarity": summarize_sims(typo_kept),
-    }
-
-    # 2. Dialect variants (rule-based Multi-VALUE / eWAVE grammar changes)
-    dialect_candidates = []
-    dialect_indices = []
-    dialect_unchanged = 0
-    rule_counts = Counter()
-
-    for idx, orig in enumerate(originals):
-        cand, applied = apply_dialect_rules(orig)
-        if cand == normalize_spaces(orig):
-            dialect_unchanged += 1
-            continue
-        for rule_name in applied:
-            rule_counts[rule_name] += 1
-        dialect_candidates.append(cand)
-        dialect_indices.append(idx)
-
-    dialect_kept = []
-    dialect_dropped = 0
-    if dialect_candidates:
-        dial_embs = embed_texts(dialect_candidates, model, config)
-        for pos, idx in enumerate(dialect_indices):
-            sim = float(np.dot(orig_embs[idx], dial_embs[pos]))
-            if sim >= min_similarity:
+    if casual_only:
+        stats["typo"] = prior_manifest.get("typo", {"reused_existing": True})
+    else:
+        typo_kept = []
+        typo_dropped = 0
+        for idx, (qid, orig) in enumerate(zip(ids, originals)):
+            best_cand = None
+            best_sim = -1.0
+            for attempt in range(MAX_TYPO_ATTEMPTS):
+                rng = random.Random(seed * 100000 + idx * 100 + attempt)
+                cand = make_typo_candidate(orig, rng, rate=typo_rate, attempt=attempt)
+                if cand == orig:
+                    continue
+                cand_emb = embed_texts([cand], model, config)[0]
+                sim = float(np.dot(orig_embs[idx], cand_emb))
+                if sim > best_sim:
+                    best_cand, best_sim = cand, sim
+                if sim >= min_similarity:
+                    break
+            if best_cand is not None and best_sim >= min_similarity:
                 rows.append(
                     {
-                        "id": ids[idx],
-                        "variant_type": "dialect",
-                        "question": dialect_candidates[pos],
-                        "similarity": round(sim, 6),
+                        "id": qid,
+                        "variant_type": "typo",
+                        "question": best_cand,
+                        "similarity": round(best_sim, 6),
                     }
                 )
-                dialect_kept.append(sim)
+                typo_kept.append(best_sim)
             else:
-                dialect_dropped += 1
+                typo_dropped += 1
 
-    stats["dialect"] = {
-        "attempted": len(originals),
-        "transformed": len(dialect_candidates),
-        "unchanged_skipped": dialect_unchanged,
-        "kept": len(dialect_kept),
-        "dropped_low_similarity": dialect_dropped,
-        "similarity": summarize_sims(dialect_kept),
-        "rule_counts": dict(rule_counts.most_common()),
-    }
+        stats["typo"] = {
+            "attempted": len(originals),
+            "kept": len(typo_kept),
+            "dropped_low_similarity": typo_dropped,
+            "similarity": summarize_sims(typo_kept),
+        }
+
+    # 2. Dialect variants (rule-based Multi-VALUE / eWAVE grammar changes)
+    if casual_only:
+        stats["dialect"] = prior_manifest.get("dialect", {"reused_existing": True})
+    else:
+        dialect_candidates = []
+        dialect_indices = []
+        dialect_unchanged = 0
+        rule_counts = Counter()
+
+        for idx, orig in enumerate(originals):
+            cand, applied = apply_dialect_rules(orig)
+            if cand == normalize_spaces(orig):
+                dialect_unchanged += 1
+                continue
+            for rule_name in applied:
+                rule_counts[rule_name] += 1
+            dialect_candidates.append(cand)
+            dialect_indices.append(idx)
+
+        dialect_kept = []
+        dialect_dropped = 0
+        if dialect_candidates:
+            dial_embs = embed_texts(dialect_candidates, model, config)
+            for pos, idx in enumerate(dialect_indices):
+                sim = float(np.dot(orig_embs[idx], dial_embs[pos]))
+                if sim >= min_similarity:
+                    rows.append(
+                        {
+                            "id": ids[idx],
+                            "variant_type": "dialect",
+                            "question": dialect_candidates[pos],
+                            "similarity": round(sim, 6),
+                        }
+                    )
+                    dialect_kept.append(sim)
+                else:
+                    dialect_dropped += 1
+
+        stats["dialect"] = {
+            "attempted": len(originals),
+            "transformed": len(dialect_candidates),
+            "unchanged_skipped": dialect_unchanged,
+            "kept": len(dialect_kept),
+            "dropped_low_similarity": dialect_dropped,
+            "similarity": summarize_sims(dialect_kept),
+            "rule_counts": dict(rule_counts.most_common()),
+        }
 
     # 3. Casual variants (only if an LLM API key is configured, per README.md)
     llm_cfg = detect_llm_config() if include_casual else None
@@ -736,33 +849,82 @@ def build_variants(
     else:
         casual_kept = []
         casual_dropped = 0
+        casual_unchanged = 0
         casual_errors = 0
-        for idx, (qid, orig) in enumerate(zip(ids, originals)):
-            try:
-                cand = rewrite_casual_llm(orig, llm_cfg)
-            except (urllib.error.URLError, KeyError, ValueError, TimeoutError):
-                casual_errors += 1
+        print(
+            f"Rewriting {len(originals)} test questions with "
+            f"{llm_cfg['provider']} ({llm_cfg['model']})..."
+        )
+        rewrites = [None] * len(originals)
+        last_call_ts = 0.0
+        min_interval = 4.5 if llm_cfg["provider"] == "gemini" else 0.0
+
+        def _wait_rate_limit():
+            nonlocal last_call_ts
+            if min_interval > 0 and last_call_ts > 0:
+                elapsed = time.monotonic() - last_call_ts
+                if elapsed < min_interval:
+                    time.sleep(min_interval - elapsed)
+            last_call_ts = time.monotonic()
+
+        batch_size = 20 if llm_cfg["provider"] == "gemini" else 1
+        for start in range(0, len(originals), batch_size):
+            end = min(start + batch_size, len(originals))
+            chunk = originals[start:end]
+            if batch_size > 1:
+                try:
+                    _wait_rate_limit()
+                    batch_out = rewrite_casual_batch_gemini(chunk, llm_cfg)
+                    for offset, cand in enumerate(batch_out):
+                        rewrites[start + offset] = cand
+                    print(f"  casual batch {end}/{len(originals)} rewritten")
+                    continue
+                except (urllib.error.URLError, KeyError, ValueError, TimeoutError, json.JSONDecodeError) as exc:
+                    print(f"  batch {start + 1}-{end} failed ({exc}); falling back to single requests")
+
+            for offset, orig in enumerate(chunk):
+                try:
+                    _wait_rate_limit()
+                    rewrites[start + offset] = rewrite_casual_llm(orig, llm_cfg)
+                except (urllib.error.URLError, KeyError, ValueError, TimeoutError, json.JSONDecodeError):
+                    casual_errors += 1
+                    if casual_errors <= 5 or casual_errors % 25 == 0:
+                        print(f"  casual error {casual_errors} at question {start + offset + 1}")
+
+        valid_cands = []
+        valid_indices = []
+        for idx, (orig, cand) in enumerate(zip(originals, rewrites)):
+            if cand is None:
                 continue
             if not cand or cand == normalize_spaces(orig):
+                casual_unchanged += 1
                 continue
-            cand_emb = embed_texts([cand], model, config)[0]
-            sim = float(np.dot(orig_embs[idx], cand_emb))
-            if sim >= min_similarity:
-                rows.append(
-                    {
-                        "id": qid,
-                        "variant_type": "casual",
-                        "question": cand,
-                        "similarity": round(sim, 6),
-                    }
-                )
-                casual_kept.append(sim)
-            else:
-                casual_dropped += 1
+            valid_cands.append(cand)
+            valid_indices.append(idx)
+
+        if valid_cands:
+            cas_embs = embed_texts(valid_cands, model, config)
+            for pos, idx in enumerate(valid_indices):
+                sim = float(np.dot(orig_embs[idx], cas_embs[pos]))
+                if sim >= min_similarity:
+                    rows.append(
+                        {
+                            "id": ids[idx],
+                            "variant_type": "casual",
+                            "question": valid_cands[pos],
+                            "similarity": round(sim, 6),
+                        }
+                    )
+                    casual_kept.append(sim)
+                else:
+                    casual_dropped += 1
+
         stats["casual"] = {
             "included": True,
             "provider": llm_cfg["provider"],
             "model": llm_cfg["model"],
+            "attempted": len(originals),
+            "unchanged_skipped": casual_unchanged,
             "kept": len(casual_kept),
             "dropped_low_similarity": casual_dropped,
             "errors": casual_errors,
@@ -800,6 +962,11 @@ def main():
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--no-casual", action="store_true")
     parser.add_argument(
+        "--casual-only",
+        action="store_true",
+        help="Keep existing typo and dialect rows and generate casual rewrites only.",
+    )
+    parser.add_argument(
         "--handcheck",
         action="store_true",
         help="Print 50 sampled rows per variant type for manual verification.",
@@ -813,6 +980,7 @@ def main():
         typo_rate=args.typo_rate,
         seed=args.seed,
         include_casual=not args.no_casual,
+        casual_only=args.casual_only,
     )
 
     out_path = ROOT / "data" / "processed" / "variants.parquet"

@@ -52,7 +52,20 @@
     }
   },
   "casual": {
-    "included": false,
-    "reason": "No LLM API key (GROQ_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY) was configured in the environment; per README.md, casual variants are omitted and documented in the table notes."
+    "included": true,
+    "provider": "gemini",
+    "model": "gemini-3.5-flash-lite",
+    "attempted": 553,
+    "unchanged_skipped": 18,
+    "kept": 527,
+    "dropped_low_similarity": 8,
+    "errors": 0,
+    "similarity": {
+      "min": 0.7562,
+      "p5": 0.8549,
+      "median": 0.9561,
+      "mean": 0.9433,
+      "max": 1.0
+    }
   }
 }
