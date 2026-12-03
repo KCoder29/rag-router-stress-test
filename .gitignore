@@ -6,3 +6,7 @@ __pycache__/
 .ipynb_checkpoints/
 data/raw/
 _preview_*.png
+distilbert_colab.zip
+models/distilbert/checkpoints/
+models/distilbert/*.safetensors
+models/distilbert/*.bin

@@ -144,12 +144,112 @@ def count_removed_moves(questions, attack, router, config, llm_cfg):
     return summary, detail_frame
 
 
+def score_clean_rewrites(questions, router, config, llm_cfg, out_path):
+    """Rewrite every original test question, then score the frozen router.
+
+    The gold labels stay the ones already stored. A finished table at out_path
+    is reused, so a second run does not call the language model again. The
+    router is not refit.
+    """
+    import time
+    import urllib.error
+
+    from sklearn.metrics import accuracy_score, f1_score
+
+    from src.routers.logreg import embed_questions, macro_f1
+
+    test = questions.loc[questions["split"] == "test"].reset_index(drop=True)
+    saved = {}
+    if out_path.exists():
+        previous = pd.read_parquet(out_path)
+        saved = dict(zip(previous["id"], previous["rewritten"]))
+
+    rewritten = []
+    fresh = 0
+    total = len(test)
+    for number, row in enumerate(test.itertuples(index=False), start=1):
+        plain = saved.get(row.id)
+        if plain is None:
+            for attempt in range(4):
+                try:
+                    plain = rewrite_plain(row.question, llm_cfg)
+                    break
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 429 or attempt == 3:
+                        raise
+                    print("  rate limit, waiting 90s", flush=True)
+                    time.sleep(90)
+            fresh += 1
+            time.sleep(2)
+        rewritten.append(plain)
+        if fresh and (fresh == 1 or fresh % 20 == 0 or number == total):
+            print(f"  rewritten {fresh} new, {number} of {total} checked", flush=True)
+            pd.DataFrame(
+                {
+                    "id": test["id"].iloc[:number],
+                    "question": test["question"].iloc[:number],
+                    "label": test["label"].iloc[:number],
+                    "rewritten": rewritten,
+                }
+            ).to_parquet(out_path, index=False)
+
+    before_vectors = embed_questions(test["question"], config)
+    after_vectors = embed_questions(rewritten, config)
+    before = [str(label) for label in router.predict(before_vectors)]
+    after = [str(label) for label in router.predict(after_vectors)]
+    gold = [str(label) for label in test["label"]]
+    cost = {"A": 0, "B": 1, "C": 2}
+    details = pd.DataFrame(
+        {
+            "id": test["id"],
+            "question": test["question"],
+            "label": gold,
+            "rewritten": rewritten,
+            "before": before,
+            "after": after,
+            "changed": [left != right for left, right in zip(before, after)],
+            "correct_before": [left == true for left, true in zip(before, gold)],
+            "correct_after": [left == true for left, true in zip(after, gold)],
+        }
+    )
+    details.to_parquet(out_path, index=False)
+
+    labels = ["A", "B", "C"]
+    before_f1 = [
+        float(value)
+        for value in f1_score(gold, before, average=None, labels=labels, zero_division=0)
+    ]
+    after_f1 = [
+        float(value)
+        for value in f1_score(gold, after, average=None, labels=labels, zero_division=0)
+    ]
+    changed = details.loc[details["changed"]]
+    cheaper = sum(cost[row.after] < cost[row.before] for row in changed.itertuples())
+    costlier = sum(cost[row.after] > cost[row.before] for row in changed.itertuples())
+    gained = int((~details["correct_before"] & details["correct_after"]).sum())
+    lost = int((details["correct_before"] & ~details["correct_after"]).sum())
+    summary = {
+        "rows": int(len(details)),
+        "macro_f1_before": macro_f1(gold, before),
+        "macro_f1_after": macro_f1(gold, after),
+        "accuracy_before": float(accuracy_score(gold, before)),
+        "accuracy_after": float(accuracy_score(gold, after)),
+        "f1_before": dict(zip(labels, before_f1)),
+        "f1_after": dict(zip(labels, after_f1)),
+        "changed": int(details["changed"].sum()),
+        "cheaper": int(cheaper),
+        "costlier": int(costlier),
+        "gained_correct": gained,
+        "lost_correct": lost,
+    }
+    return summary, details
+
+
 def main():
     import joblib
 
     config = load_config()
     questions = pd.read_parquet(ROOT / config["outputs"]["questions"])
-    attack = pd.read_parquet(ROOT / "data" / "processed" / "attack_search.parquet")
     llm_cfg = detect_llm_config()
     if llm_cfg is None:
         print(
@@ -157,20 +257,34 @@ def main():
             "Set GEMINI_API_KEY, GROQ_API_KEY, or OPENAI_API_KEY and run again."
         )
         return
-    moved_count = int(attack["moved"].sum())
+    test_count = int((questions["split"] == "test").sum())
     print(f"Using {llm_cfg['provider']} ({llm_cfg['model']})")
-    print(f"Rewriting {moved_count} attacked test questions...")
+    print(f"Rewriting {test_count} original test questions...")
     router = joblib.load(ROOT / config["outputs"]["model_dir"] / "router.joblib")
-    summary, details = count_removed_moves(
-        questions, attack, router, config, llm_cfg
+    out_path = ROOT / "data" / "processed" / "defense_clean.parquet"
+    summary, _details = score_clean_rewrites(
+        questions, router, config, llm_cfg, out_path
     )
-    out_path = ROOT / "data" / "processed" / "defense_rewrite.parquet"
-    details.to_parquet(out_path, index=False)
-    for target in ["A", "C"]:
-        item = summary[target]
-        print(
-            f"Target {target}: removed {item['removed']} of {item['moved']} moves."
-        )
+    print(f"Macro-F1 before rewrite: {summary['macro_f1_before']:.3f}")
+    print(f"Macro-F1 after rewrite:  {summary['macro_f1_after']:.3f}")
+    print(f"Accuracy before rewrite: {summary['accuracy_before']:.3f}")
+    print(f"Accuracy after rewrite:  {summary['accuracy_after']:.3f}")
+    print(
+        "F1 before, A B C:",
+        [round(summary["f1_before"][label], 3) for label in ["A", "B", "C"]],
+    )
+    print(
+        "F1 after, A B C:",
+        [round(summary["f1_after"][label], 3) for label in ["A", "B", "C"]],
+    )
+    print(
+        f"Choices changed: {summary['changed']} of {summary['rows']}. "
+        f"Cheaper {summary['cheaper']}. Costlier {summary['costlier']}."
+    )
+    print(
+        f"Became correct: {summary['gained_correct']}. "
+        f"Stopped being correct: {summary['lost_correct']}."
+    )
     print(f"Wrote {out_path}")
 
 

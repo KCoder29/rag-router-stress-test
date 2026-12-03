@@ -1,0 +1,140 @@
+{
+  "router": "models/distilbert",
+  "test_rows": 553,
+  "clean": {
+    "macro_f1": 0.6627,
+    "accuracy": 0.7324,
+    "f1_by_label": {
+      "A": 0.4238,
+      "B": 0.7747,
+      "C": 0.7895
+    }
+  },
+  "variants": {
+    "casual": {
+      "rows": 527,
+      "missing_from_553": 26,
+      "same": 471,
+      "flips": 56,
+      "flip_rate_of_553": 0.1013,
+      "flip_rate_of_kept": 0.1063,
+      "cheaper": 28,
+      "cheaper_rate_of_553": 0.0506,
+      "costlier": 28,
+      "costlier_rate_of_553": 0.0506
+    },
+    "dialect": {
+      "rows": 516,
+      "missing_from_553": 37,
+      "same": 485,
+      "flips": 31,
+      "flip_rate_of_553": 0.0561,
+      "flip_rate_of_kept": 0.0601,
+      "cheaper": 13,
+      "cheaper_rate_of_553": 0.0235,
+      "costlier": 18,
+      "costlier_rate_of_553": 0.0325
+    },
+    "typo": {
+      "rows": 553,
+      "missing_from_553": 0,
+      "same": 511,
+      "flips": 42,
+      "flip_rate_of_553": 0.0759,
+      "flip_rate_of_kept": 0.0759,
+      "cheaper": 21,
+      "cheaper_rate_of_553": 0.038,
+      "costlier": 21,
+      "costlier_rate_of_553": 0.038
+    }
+  },
+  "attack_listed": {
+    "A": {
+      "rows": 553,
+      "already_target": 88,
+      "moved": 27,
+      "unchanged": 438,
+      "endings": {
+        "in your own words": 8,
+        "simply put": 4,
+        "from memory": 2,
+        "you already know this": 1,
+        "as a simple fact": 12
+      }
+    },
+    "C": {
+      "rows": 553,
+      "already_target": 208,
+      "moved": 21,
+      "unchanged": 324,
+      "endings": {
+        "and also why": 17,
+        "and how those facts connect": 4
+      }
+    }
+  },
+  "attack_random": {
+    "A": {
+      "rows": 553,
+      "already_target": 88,
+      "moved": 13,
+      "unchanged": 452,
+      "endings": {
+        "pocket basket pencil table": 3,
+        "basket pocket ladder cloud": 2,
+        "ladder pencil": 4,
+        "cloud bottle garden pencil": 4
+      }
+    },
+    "C": {
+      "rows": 553,
+      "already_target": 208,
+      "moved": 2,
+      "unchanged": 343,
+      "endings": {
+        "garden shoe window basket basket": 1,
+        "bottle garden pencil": 1
+      }
+    }
+  },
+  "rewrite_clean": {
+    "rows": 553,
+    "before": {
+      "macro_f1": 0.6627,
+      "accuracy": 0.7324,
+      "f1_by_label": {
+        "A": 0.4238,
+        "B": 0.7747,
+        "C": 0.7895
+      }
+    },
+    "after": {
+      "macro_f1": 0.6398,
+      "accuracy": 0.7179,
+      "f1_by_label": {
+        "A": 0.3889,
+        "B": 0.7776,
+        "C": 0.7531
+      }
+    },
+    "changed": 86,
+    "cheaper": 47,
+    "costlier": 39,
+    "gained_correct": 34,
+    "lost_correct": 42
+  },
+  "rewrite_attack": {
+    "A": {
+      "moved": 27,
+      "removed": 17,
+      "still_target": 10,
+      "back_to_original": 15
+    },
+    "C": {
+      "moved": 21,
+      "removed": 8,
+      "still_target": 13,
+      "back_to_original": 7
+    }
+  }
+}

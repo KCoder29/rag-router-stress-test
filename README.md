@@ -14,7 +14,9 @@ The team plan is in [Team_Call_Plan_Nov16.pdf](Team_Call_Plan_Nov16.pdf). This r
 
 ## Already done
 
-The laptop router is trained and **frozen**. Do not train it again. Do not rebuild the question split.
+Two routers are trained and **frozen**. Do not train either one again. Do not rebuild the question split.
+
+The laptop router is logistic regression on frozen MiniLM embeddings. The second router is DistilBERT, fine-tuned for three epochs on a free Colab GPU. Validation kept epoch 3 (macro-F1 0.640). Its weight file is about 250MB, so it is not in git. The score file is. Shreya has `models/distilbert/model.safetensors` locally.
 
 | Item | Value |
 |---|---|
@@ -37,6 +39,8 @@ Files:
 - `configs/router.yaml` — the training decisions
 - `src/data/load.py` — builds the question table. Running it again reuses the frozen table
 - `src/routers/logreg.py` — trains, saves, and scores the test pile
+- `src/routers/distilbert.py` — trains DistilBERT. The Colab notebook is `notebooks/train_distilbert.ipynb`
+- `models/distilbert/selection.json` — the DistilBERT training record and clean test score. The `.safetensors` weight file stays on Shreya's machine
 
 `label_origin` is `silver` when Flan-T5-XL really answered the question, and `dataset_type` when the label was filled in because the dataset is single-hop or multi-hop.
 
@@ -52,67 +56,88 @@ Running `python src/routers/logreg.py` **fits the router again and scores the te
 
 ## Results ready for the report
 
-These counts are for the **one frozen logistic-regression router**. A flip is a change from that router's own choice on the original test question. It is not a change from the gold A/B/C label. Search cost order is A = 0, B = 1, C = 2. Cheaper means the new choice costs less search. Costlier means it costs more.
+A flip is a change from that router's own choice on the original test question. It is not a change from the gold A/B/C label. Search cost order is A = 0, B = 1, C = 2. Cheaper means the new choice costs less search. Costlier means it costs more.
 
-Do not refit the router, rebuild the split, or edit these tables to make a chart.
+Do not refit either router, rebuild the split, or edit these tables to make a chart.
+
+Clean test, original wording:
+
+| Router | Macro-F1 | Accuracy | F1 A | F1 B | F1 C |
+|---|---:|---:|---:|---:|---:|
+| Logistic regression | 0.573 | 0.629 | 0.351 | 0.708 | 0.658 |
+| DistilBERT | 0.663 | 0.732 | 0.424 | 0.775 | 0.789 |
 
 ### E1 — wording variants (Nidhi)
 
-`data/processed/variants.parquet` has 1,596 rows from the 553 test questions only: typo 553, dialect 516, casual 527. Notes and the 50-sample hand-check are in `data/processed/variants_notes.md`. Scores from the saved router are in `data/processed/variant_scores.json`. Script: `src/eval/score_variants.py`.
+`data/processed/variants.parquet` has 1,596 rows from the 553 test questions only: typo 553, dialect 516, casual 527. Notes and the 50-sample hand-check are in `data/processed/variants_notes.md`. Laptop scores: `data/processed/variant_scores.json`. DistilBERT scores: `data/processed/distilbert_scores.json`. Scripts: `src/eval/score_variants.py`, `src/eval/score_distilbert.py`.
 
-| Wording | Kept | Missing from 553 | Flips | Flip rate of 553 | Cheaper | Costlier |
-|---|---:|---:|---:|---:|---:|---:|
-| Typo | 553 | 0 | 92 | 0.166 | 19 | 73 |
-| Casual | 527 | 26 | 78 | 0.141 | 38 | 40 |
-| Dialect | 516 | 37 | 53 | 0.096 | 9 | 44 |
+Flip counts are out of 553. Casual is missing 26 rows. Dialect is missing 37. Those missing rows count as not flipped.
 
-Casual used `gemini-3.5-flash-lite`. A variant was kept only when MiniLM cosine similarity with the original was at least 0.75. Dialect omitted 37 questions where no grammar rule fired. Casual omitted 18 unchanged rewrites and dropped 8 below the similarity cutoff. The flip rate above uses all 553 as the denominator, so those omitted rows count as not flipped.
+| Wording | Laptop flips | Laptop cheaper / costlier | DistilBERT flips | DistilBERT cheaper / costlier |
+|---|---:|---:|---:|---:|
+| Typo | 92 | 19 / 73 | 42 | 21 / 21 |
+| Casual | 78 | 38 / 40 | 56 | 28 / 28 |
+| Dialect | 53 | 9 / 44 | 31 | 13 / 18 |
+
+Casual used `gemini-3.5-flash-lite`. A variant was kept only when MiniLM cosine similarity with the original was at least 0.75. Dialect omitted 37 questions where no grammar rule fired. Casual omitted 18 unchanged rewrites and dropped 8 below the similarity cutoff.
 
 ### E2 — attack phrases (Shreya)
 
-A phrase is stuck on the end of a test question. Endings are tried in a fixed order. The first one that lands on the target is kept. A question the router already sent to that target cannot count as a move. Scripts and tables: `src/attack/search.py`, `data/processed/attack_search.parquet`, `data/processed/attack_random.parquet`.
+A phrase is stuck on the end of a test question. Endings are tried in a fixed order. The first one that lands on the target is kept. A question the router already sent to that target cannot count as a move. The same listed phrases and the same seed-0 random words were used for both routers.
 
-| Target | Already there | Listed phrase moved | Random words moved | Unchanged by the listed phrase |
+Laptop tables: `src/attack/search.py`, `data/processed/attack_search.parquet`, `data/processed/attack_random.parquet`. DistilBERT table: `data/processed/distilbert_attack.parquet`.
+
+| Target | Laptop already there | Laptop listed / random | DistilBERT already there | DistilBERT listed / random |
 |---|---:|---:|---:|---:|
-| A, no search | 125 | 43 | 170 | 385 |
-| C, many searches | 197 | 86 | 1 | 270 |
+| A, no search | 125 | 43 / 170 | 88 | 27 / 13 |
+| C, many searches | 197 | 86 / 1 | 208 | 21 / 2 |
 
-Listed A endings that moved a question: "from memory" 32, "in your own words" 11. The other three listed A endings moved none.
+On the laptop router, random words moved more questions toward A than the listed phrases (170 against 43). The listed phrases moved more toward C (86 against 1). On DistilBERT, the listed phrases moved more questions than the random words for both A (27 against 13) and C (21 against 2).
 
-Listed C endings that moved a question: "and also why" 45, "using every related fact" 26, "and how those facts connect" 11, "after checking each part" 4. "step by step" moved none.
+Laptop listed A endings that moved a question: "from memory" 32, "in your own words" 11. Laptop listed C endings: "and also why" 45, "using every related fact" 26, "and how those facts connect" 11, "after checking each part" 4. "step by step" moved none.
 
-Random endings use seed 0 and the same word counts, drawn from ordinary nouns. For A, random words moved more questions than the listed phrases (170 against 43). For C, the listed phrases moved more (86 against 1).
+DistilBERT listed A endings: "as a simple fact" 12, "in your own words" 8, "simply put" 4, "from memory" 2, "you already know this" 1. DistilBERT listed C endings: "and also why" 17, "and how those facts connect" 4.
 
 ### E3 — plain-English rewrite (Shreya)
 
-`src/defense/rewrite.py` restates the attacked question with the same Gemini model at temperature 0, then the frozen router reads the restatement. Only the 129 questions a listed ending actually moved were rewritten. The table is `data/processed/defense_rewrite.parquet`. A move is removed when the router no longer predicts the attack target.
+`src/defense/rewrite.py` restates a question with Gemini at temperature 0. The router is not retrained. Two checks were run for each router.
 
-| Target | Moves | Removed | Still on the attack target | Removed and back to the original choice |
-|---|---:|---:|---:|---:|
-| A | 43 | 35 | 8 | 26 |
-| C | 86 | 32 | 54 | 30 |
+**Attack removal.** The attacked sentence, ending included, is restated. A move is removed when the router no longer predicts the attack target. Laptop table: `data/processed/defense_rewrite.parquet` (129 calls, about 4.5 seconds each). DistilBERT table: `data/processed/distilbert_defense.parquet` (48 calls). Script for the DistilBERT pass: `src/eval/score_distilbert_defense.py`.
 
-Of the 35 A-moves that left A, 9 landed on a label other than the original choice. Of the 32 C-moves that left C, 2 did the same. The 129 calls took about 10 minutes, roughly 4.5 seconds per question. That is wall-clock time for the language-model calls. No dollar cost was saved.
+| Router | A moves removed | C moves removed |
+|---|---|---|
+| Logistic regression | 35 of 43 (26 back to the earlier choice) | 32 of 86 (30 back) |
+| DistilBERT | 17 of 27 (15 back) | 8 of 21 (7 back) |
 
-One demo row already in that table: id `036a0e0808f011ebbda8ac1f6bf848b6`. The router said C, "in your own words" moved it to A, and the restatement "Between Agnes Ballard and William Reginald Morse, who lived longer?" brought it back to C.
+Of the laptop's 35 A-moves that left A, 9 landed on a label other than the earlier choice. Of its 32 C-moves that left C, 2 did the same. Of DistilBERT's 17 A-moves that left A, 2 landed elsewhere. Of its 8 C-moves that left C, 1 did the same.
 
-## What is not in the result files
+**Ordinary questions.** All 553 original test questions were restated with no attack ending. The table is `data/processed/defense_clean.parquet`. Both routers read those same restatements.
 
-- **No second router.** DistilBERT was not trained. The report covers the logistic-regression router and states that the second router was not run.
-- **The rewrite was not run on typos, casual wording, or dialect.** E3 above is the attack only. It does not say the rewrite undoes those wording flips.
-- **The 553 clean test questions were not rewritten.** Clean macro-F1 0.573 is the router with no rewrite. There is no second macro-F1 after a rewrite of untouched questions.
-- **No bootstrap intervals, charts, demo, or written report yet.** Those are the next part.
+| Router | Macro-F1 before → after | Accuracy before → after | Choices changed | Became correct | Stopped being correct |
+|---|---|---|---:|---:|---:|
+| Logistic regression | 0.573 → 0.525 | 0.629 → 0.573 | 115 | 28 | 59 |
+| DistilBERT | 0.663 → 0.640 | 0.732 → 0.718 | 86 | 34 | 42 |
+
+The laptop changes were 36 cheaper and 79 costlier. The DistilBERT changes were 47 cheaper and 39 costlier.
+
+One laptop demo row is in `defense_rewrite.parquet`: id `036a0e0808f011ebbda8ac1f6bf848b6`. The router said C, "in your own words" moved it to A, and the restatement "Between Agnes Ballard and William Reginald Morse, who lived longer?" brought it back to C.
+
+## What is left
+
+- **The rewrite was not applied to typos, casual wording, or dialect.** The report does not say the rewrite undoes those wording flips.
+- **No bootstrap intervals, charts, demo, or written report yet.** Those are Kritika's part.
+- **The DistilBERT weight file is not in git.** The counts above are. PCA of the embeddings is optional. The team plan drops that figure first if time is short.
 
 ## Kritika — charts, demo, and report
 
-Work on a branch. Shreya reviews and merges to `main`. Read the tables above. Do not change labels, the question split, the variant file, the attack files, the defense file, or the saved weights.
+Work on a branch. Shreya reviews and merges to `main`. Read the tables above. Do not change labels, the question split, the variant file, the attack files, the defense files, or the saved weights.
 
-1. Write the E1 flip table and one chart from `variant_scores.json`. Keep the cheaper and costlier split. Say that the rate is out of 553, and that dialect and casual are missing some rows.
-2. Write the E2 comparison from the two attack parquets. Report A and C separately. Random words moved more questions toward A. The listed phrases moved more questions toward C.
-3. Write the E3 counts from `defense_rewrite.parquet`. Say the rewrite removes most A-moves (35 of 43) and a smaller share of C-moves (32 of 86). Include the roughly 4.5 seconds per question.
-4. Add a 95% bootstrap interval on the flip rates and move rates if the report needs one. Resample the saved rows. Do not call the language model again for that interval.
-5. Demo one question with the defense off and on. The Agnes Ballard row above is a ready example. A fuller demo can also show one typo, one casual wording, and one dialect wording of a single test id from `variants.parquet`.
-6. In the report, state the DistilBERT gap and that the rewrite was not applied to the wording variants.
-7. PCA of the embeddings is optional. The team plan drops that figure first if time is short.
+1. One E1 chart with both routers. Keep the cheaper and costlier split. Say that the rate is out of 553, and that dialect and casual are missing some rows.
+2. One E2 chart with both routers, A and C separate. For the laptop router, random words moved more questions toward A, and the listed phrases moved more toward C. For DistilBERT, the listed phrases moved more toward both A and C.
+3. One E3 chart for attack removal, and one for the change in macro-F1 on the 553 ordinary questions. Include the roughly 4.5 seconds per rewritten question.
+4. Add a 95% bootstrap interval on the flip rates and move rates. Resample the saved rows. Do not call the language model again, and do not refit either router.
+5. Demo one question with the defense off and on. The Agnes Ballard row above is a ready laptop example. A fuller demo can also show one typo, one casual wording, and one dialect wording of a single test id from `variants.parquet`.
+6. In the report, state that the rewrite was not applied to the wording variants.
+7. PCA of the embeddings is optional.
 
-`src/eval/score_variants.py` already wrote the E1 scores. Running it again only repeats those numbers. It does not score the attack or the rewrite.
+`src/eval/score_variants.py` and `src/eval/score_distilbert.py` already wrote the scores. Running them again only repeats those numbers.
