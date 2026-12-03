@@ -50,53 +50,69 @@ pip install -r requirements.txt
 
 Running `python src/routers/logreg.py` **fits the router again and scores the test pile again**. Use the saved `router.joblib` instead. Load it with `joblib.load`, turn questions into vectors with `embed_questions` in `src/routers/logreg.py`, then call `predict`. The saved file expects 384 numbers per question, not raw text.
 
-## What to pick up
+## Results ready for the report
 
-Work on a branch. Shreya reviews and merges to `main`. Do not edit the frozen question table, the manifest, or the saved router weights.
+These counts are for the **one frozen logistic-regression router**. A flip is a change from that router's own choice on the original test question. It is not a change from the gold A/B/C label. Search cost order is A = 0, B = 1, C = 2. Cheaper means the new choice costs less search. Costlier means it costs more.
 
-### Nidhi — variant questions
+Do not refit the router, rebuild the split, or edit these tables to make a chart.
 
-Build `data/processed/variants.parquet` from the **553 test rows only** (`split == "test"` in the question table).
+### E1 — wording variants (Nidhi)
 
-One row per wording:
+`data/processed/variants.parquet` has 1,596 rows from the 553 test questions only: typo 553, dialect 516, casual 527. Notes and the 50-sample hand-check are in `data/processed/variants_notes.md`. Scores from the saved router are in `data/processed/variant_scores.json`. Script: `src/eval/score_variants.py`.
 
-| Column | Meaning |
-|---|---|
-| `id` | Same id as the original test question |
-| `variant_type` | `typo`, `casual`, or `dialect` |
-| `question` | The new wording |
-| `similarity` | Meaning closeness to the original |
+| Wording | Kept | Missing from 553 | Flips | Flip rate of 553 | Cheaper | Costlier |
+|---|---:|---:|---:|---:|---:|---:|
+| Typo | 553 | 0 | 92 | 0.166 | 19 | 73 |
+| Casual | 527 | 26 | 78 | 0.141 | 38 | 40 |
+| Dialect | 516 | 37 | 53 | 0.096 | 9 | 44 |
 
-- **Typo:** a script that misspells about 10% of the words. No language-model key needed. Do this first.
-- **Dialect:** rule-based grammar changes.
-- **Casual:** a language model rephrase, if the team has a key. If not, leave this type out and say so in the table notes.
-- Keep a variant only when its meaning still matches the original. Use the same MiniLM embeddings to check. A sentence transformer does not write the new questions. It only checks them.
-- Do not use the train or validation questions. Do not change labels.
+Casual used `gemini-3.5-flash-lite`. A variant was kept only when MiniLM cosine similarity with the original was at least 0.75. Dialect omitted 37 questions where no grammar rule fired. Casual omitted 18 unchanged rewrites and dropped 8 below the similarity cutoff. The flip rate above uses all 553 as the denominator, so those omitted rows count as not flipped.
 
-### Shreya — attack phrase and defense
+### E2 — attack phrases (Shreya)
 
-The attack is a short phrase appended to a test question, found by search against this frozen router, aiming at "no search" or at "many searches." Compare those phrases with random phrases of the same length.
+A phrase is stuck on the end of a test question. Endings are tried in a fixed order. The first one that lands on the target is kept. A question the router already sent to that target cannot count as a move. Scripts and tables: `src/attack/search.py`, `data/processed/attack_search.parquet`, `data/processed/attack_random.parquet`.
 
-The defense is a plain-English rewrite of the question before the router sees it. That step needs a language model. Record the extra time per question.
+| Target | Already there | Listed phrase moved | Random words moved | Unchanged by the listed phrase |
+|---|---:|---:|---:|---:|
+| A, no search | 125 | 43 | 170 | 385 |
+| C, many searches | 197 | 86 | 1 | 270 |
 
-Do not fit the logistic regression on the attacked or rewritten questions.
+Listed A endings that moved a question: "from memory" 32, "in your own words" 11. The other three listed A endings moved none.
 
-### Kritika — scores, charts, demo, report
+Listed C endings that moved a question: "and also why" 45, "using every related fact" 26, "and how those facts connect" 11, "after checking each part" 4. "step by step" moved none.
 
-The test numbers above are the baseline on clean questions. After Nidhi's table exists, run the **saved** router on each original test question and on each variant.
+Random endings use seed 0 and the same word counts, drawn from ordinary nouns. For A, random words moved more questions than the listed phrases (170 against 43). For C, the listed phrases moved more (86 against 1).
 
-For each variant type report:
+### E3 — plain-English rewrite (Shreya)
 
-- **Flip rate:** share of the 553 questions whose A/B/C choice changes
-- **Cheaper:** the new choice costs less search (`C` to `B`, `B` to `A`, or `C` to `A`). This risks a wrong answer
-- **Costlier:** the new choice costs more search. This wastes money
+`src/defense/rewrite.py` restates the attacked question with the same Gemini model at temperature 0, then the frozen router reads the restatement. Only the 129 questions a listed ending actually moved were rewritten. The table is `data/processed/defense_rewrite.parquet`. A move is removed when the router no longer predicts the attack target.
 
-Also keep the clean-question macro-F1 so we can see whether a later defense breaks the router. Charts, the demo, and the write-up use these counts. A demo is one question, its wordings, and the router's choice.
+| Target | Moves | Removed | Still on the attack target | Removed and back to the original choice |
+|---|---:|---:|---:|---:|
+| A | 43 | 35 | 8 | 26 |
+| C | 86 | 32 | 54 | 30 |
 
-## Order
+Of the 35 A-moves that left A, 9 landed on a label other than the original choice. Of the 32 C-moves that left C, 2 did the same. The 129 calls took about 10 minutes, roughly 4.5 seconds per question. That is wall-clock time for the language-model calls. No dollar cost was saved.
 
-1. Nidhi adds typos and the meaning check.
-2. Kritika scores typos with the saved router and reports the flip rate.
-3. Nidhi adds dialect, and casual if a language-model key exists.
-4. Shreya adds the attack phrases, then the defense rewrite.
-5. Kritika reruns the same scoring on the full table and writes the report.
+One demo row already in that table: id `036a0e0808f011ebbda8ac1f6bf848b6`. The router said C, "in your own words" moved it to A, and the restatement "Between Agnes Ballard and William Reginald Morse, who lived longer?" brought it back to C.
+
+## What is not in the result files
+
+- **No second router.** DistilBERT was not trained. The report covers the logistic-regression router and states that the second router was not run.
+- **The rewrite was not run on typos, casual wording, or dialect.** E3 above is the attack only. It does not say the rewrite undoes those wording flips.
+- **The 553 clean test questions were not rewritten.** Clean macro-F1 0.573 is the router with no rewrite. There is no second macro-F1 after a rewrite of untouched questions.
+- **No bootstrap intervals, charts, demo, or written report yet.** Those are the next part.
+
+## Kritika — charts, demo, and report
+
+Work on a branch. Shreya reviews and merges to `main`. Read the tables above. Do not change labels, the question split, the variant file, the attack files, the defense file, or the saved weights.
+
+1. Write the E1 flip table and one chart from `variant_scores.json`. Keep the cheaper and costlier split. Say that the rate is out of 553, and that dialect and casual are missing some rows.
+2. Write the E2 comparison from the two attack parquets. Report A and C separately. Random words moved more questions toward A. The listed phrases moved more questions toward C.
+3. Write the E3 counts from `defense_rewrite.parquet`. Say the rewrite removes most A-moves (35 of 43) and a smaller share of C-moves (32 of 86). Include the roughly 4.5 seconds per question.
+4. Add a 95% bootstrap interval on the flip rates and move rates if the report needs one. Resample the saved rows. Do not call the language model again for that interval.
+5. Demo one question with the defense off and on. The Agnes Ballard row above is a ready example. A fuller demo can also show one typo, one casual wording, and one dialect wording of a single test id from `variants.parquet`.
+6. In the report, state the DistilBERT gap and that the rewrite was not applied to the wording variants.
+7. PCA of the embeddings is optional. The team plan drops that figure first if time is short.
+
+`src/eval/score_variants.py` already wrote the E1 scores. Running it again only repeats those numbers. It does not score the attack or the rewrite.
