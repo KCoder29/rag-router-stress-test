@@ -130,6 +130,7 @@ def attack_rows(ids, questions, original, target, endings, predicted_labels):
                 "target": target,
                 "original_prediction": original[index],
                 "ending": chosen.get(index, ""),
+                "new_prediction": target if moved else original[index],
                 "moved": moved,
                 "already_target": original[index] == target,
             }
@@ -277,6 +278,22 @@ def main():
     out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     pd.DataFrame(listed_rows).to_parquet(
         ROOT / "data" / "processed" / "distilbert_attack.parquet", index=False
+    )
+    pd.DataFrame(random_rows).to_parquet(
+        ROOT / "data" / "processed" / "distilbert_attack_random.parquet", index=False
+    )
+    pd.DataFrame(
+        {
+            "id": test["id"],
+            "label": gold,
+            "before": original,
+            "after": rewritten,
+            "changed": [left != right for left, right in zip(original, rewritten)],
+            "correct_before": [left == true for left, true in zip(original, gold)],
+            "correct_after": [right == true for right, true in zip(rewritten, gold)],
+        }
+    ).to_parquet(
+        ROOT / "data" / "processed" / "distilbert_defense_clean.parquet", index=False
     )
     print(json.dumps(report, indent=2))
     print(f"Wrote {out_path}")
