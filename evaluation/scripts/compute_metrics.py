@@ -33,15 +33,17 @@ COST = {
 EXPECTED_TEST_SIZE = 553
 
 
-def load_data():
-    """Load existing experimental results without modifying them."""
 
+def load_data():
     data = {
         "questions": pd.read_parquet(
             DATA_DIR / "questions.parquet"
         ),
         "variants": pd.read_parquet(
             DATA_DIR / "variants.parquet"
+        ),
+        "variant_predictions": pd.read_parquet(
+            DATA_DIR / "variant_predictions.parquet"
         ),
         "lr_attack_listed": pd.read_parquet(
             DATA_DIR / "attack_search.parquet"
@@ -52,6 +54,9 @@ def load_data():
         "db_attack_listed": pd.read_parquet(
             DATA_DIR / "distilbert_attack.parquet"
         ),
+        "db_attack_random": pd.read_parquet(
+            DATA_DIR / "distilbert_attack_random.parquet"
+        ),
         "lr_defense_attack": pd.read_parquet(
             DATA_DIR / "defense_rewrite.parquet"
         ),
@@ -61,21 +66,23 @@ def load_data():
         "lr_defense_clean": pd.read_parquet(
             DATA_DIR / "defense_clean.parquet"
         ),
+        "db_defense_clean": pd.read_parquet(
+            DATA_DIR / "distilbert_defense_clean.parquet"
+        ),
     }
 
     with open(
-        DATA_DIR / "variant_scores.json",
-        encoding="utf-8"
+        DATA_DIR / "variant_scores.json", encoding="utf-8"
     ) as file:
         data["lr_scores"] = json.load(file)
 
     with open(
-        DATA_DIR / "distilbert_scores.json",
-        encoding="utf-8"
+        DATA_DIR / "distilbert_scores.json", encoding="utf-8"
     ) as file:
         data["db_scores"] = json.load(file)
 
     return data
+
 
 def validate_data(data):
     """Validate the frozen dataset and experimental records."""
@@ -146,6 +153,7 @@ def validate_data(data):
         "lr_attack_listed",
         "lr_attack_random",
         "db_attack_listed",
+        "db_attack_random",
     ]
 
     for name in attack_files:
@@ -183,7 +191,9 @@ def validate_data(data):
         "lr_defense_attack",
         "db_defense_attack",
         "lr_defense_clean",
+        "db_defense_clean",
     ]
+    
 
     for name in defense_files:
 
@@ -226,6 +236,183 @@ def get_original_predictions(test, attack):
     assert merged["original_prediction"].isin(LABELS).all()
 
     return merged
+
+
+def validate_prediction_records(data, test):
+    """Validate individual predictions against the frozen test set."""
+
+    print("\nValidating individual prediction records...")
+
+    predictions = data["variant_predictions"]
+    variants = data["variants"]
+    test_ids = set(test["id"])
+
+    router_configs = [
+        (
+            "logistic_regression",
+            "lr_attack_listed",
+            "lr_attack_random",
+            "lr_defense_clean",
+        ),
+        (
+            "distilbert",
+            "db_attack_listed",
+            "db_attack_random",
+            "db_defense_clean",
+        ),
+    ]
+
+    # Validate the wording prediction dataset.
+    assert len(predictions) == 2 * len(variants)
+    assert not predictions.isna().any().any()
+
+    assert set(predictions["router"]) == {
+        "logistic_regression",
+        "distilbert",
+    }
+
+    assert predictions["id"].isin(test_ids).all()
+    assert predictions["original_prediction"].isin(LABELS).all()
+    assert predictions["variant_prediction"].isin(LABELS).all()
+
+    assert not predictions.duplicated(
+        subset=["id", "variant_type", "router"]
+    ).any()
+
+    print("[PASS] Wording prediction structure and labels")
+
+    expected_variant_keys = set(
+        variants[["id", "variant_type"]]
+        .itertuples(index=False, name=None)
+    )
+
+    for router, listed_key, random_key, clean_key in router_configs:
+
+        print(f"\nChecking {router}...")
+
+        listed = data[listed_key]
+        random = data[random_key]
+        clean = data[clean_key]
+
+        original = get_original_predictions(test, listed)
+
+        # Verify that every available wording variant
+        # has exactly one prediction for this router.
+        router_variants = predictions[
+            predictions["router"] == router
+        ]
+
+        actual_variant_keys = set(
+            router_variants[["id", "variant_type"]]
+            .itertuples(index=False, name=None)
+        )
+
+        assert actual_variant_keys == expected_variant_keys
+
+        print("[PASS] Complete wording variant coverage")
+
+        # Check original predictions across wording
+        # and attack datasets.
+        original_map = original.set_index(
+            "id"
+        )["original_prediction"]
+
+        expected_original = router_variants["id"].map(
+            original_map
+        )
+
+        assert (
+            router_variants["original_prediction"]
+            == expected_original
+        ).all()
+
+        print("[PASS] Wording original predictions match")
+
+        # Verify listed and random attack records.
+        for attack in [listed, random]:
+
+            assert len(attack) == EXPECTED_TEST_SIZE * 2
+            assert not attack.isna().any().any()
+
+            assert not attack.duplicated(
+                subset=["id", "target"]
+            ).any()
+
+            for target in ["A", "C"]:
+                subset = attack[attack["target"] == target]
+
+                assert len(subset) == EXPECTED_TEST_SIZE
+                assert set(subset["id"]) == test_ids
+
+            assert (
+                attack["original_prediction"]
+                == attack["id"].map(original_map)
+            ).all()
+
+            assert (
+                attack["already_target"]
+                == (
+                    attack["original_prediction"]
+                    == attack["target"]
+                )
+            ).all()
+
+            assert not (
+                attack["moved"] & attack["already_target"]
+            ).any()
+
+        print("[PASS] Listed and random attack consistency")
+
+        # Validate clean rewrite predictions.
+        assert len(clean) == EXPECTED_TEST_SIZE
+        assert clean["id"].is_unique
+        assert set(clean["id"]) == test_ids
+
+        required_columns = [
+            "id",
+            "label",
+            "before",
+            "after",
+            "changed",
+            "correct_before",
+            "correct_after",
+        ]
+
+        assert not clean[required_columns].isna().any().any()
+
+        assert clean["label"].isin(LABELS).all()
+        assert clean["before"].isin(LABELS).all()
+        assert clean["after"].isin(LABELS).all()
+
+        gold_map = test.set_index("id")["label"]
+
+        assert (
+            clean["label"] == clean["id"].map(gold_map)
+        ).all()
+
+        assert (
+            clean["before"] == clean["id"].map(original_map)
+        ).all()
+
+        assert (
+            clean["changed"]
+            == (clean["before"] != clean["after"])
+        ).all()
+
+        assert (
+            clean["correct_before"]
+            == (clean["before"] == clean["label"])
+        ).all()
+
+        assert (
+            clean["correct_after"]
+            == (clean["after"] == clean["label"])
+        ).all()
+
+        print("[PASS] Clean rewrite prediction consistency")
+
+    print("\nAll individual prediction validation checks passed.")
+
 
 def compute_baseline(data, test):
     """Calculate and verify baseline metrics for both routers."""
@@ -315,14 +502,25 @@ def compute_baseline(data, test):
 
     return baseline
 
+
 def compute_e1(data):
-    """Evaluate wording sensitivity using saved aggregate counts."""
+    """Evaluate wording sensitivity using individual predictions."""
 
     print("\nCalculating E1 wording sensitivity...")
 
+    predictions = data["variant_predictions"]
+
     routers = [
-        ("Logistic Regression", "lr_scores"),
-        ("DistilBERT", "db_scores"),
+        (
+            "Logistic Regression",
+            "logistic_regression",
+            "lr_scores"
+        ),
+        (
+            "DistilBERT",
+            "distilbert",
+            "db_scores"
+        ),
     ]
 
     variant_types = ["typo", "casual", "dialect"]
@@ -335,53 +533,83 @@ def compute_e1(data):
 
     results = []
 
-    for router_name, score_key in routers:
+    for router_name, router_key, score_key in routers:
 
         scores = data[score_key]
 
         assert scores["test_rows"] == EXPECTED_TEST_SIZE
 
-        variant_scores = scores["variants"]
-
         for variant_type in variant_types:
 
-            saved = variant_scores[variant_type]
+            # Select individual predictions for this condition
+            subset = predictions[
+                (predictions["router"] == router_key)
+                & (predictions["variant_type"] == variant_type)
+            ].copy()
 
-            # Extract saved experimental counts
-            available = saved["rows"]
-            missing = saved["missing_from_553"]
-            same = saved["same"]
-            flips = saved["flips"]
-            cheaper = saved["cheaper"]
-            costlier = saved["costlier"]
+            saved = scores["variants"][variant_type]
 
-            # Validate the counts
-            assert available == actual_counts[variant_type]
+            # Calculate available and missing variants
+            available = len(subset)
+            missing = EXPECTED_TEST_SIZE - available
 
-            assert available + missing == EXPECTED_TEST_SIZE
+            # Calculate prediction changes
+            original = subset["original_prediction"]
+            variant = subset["variant_prediction"]
 
-            assert same + flips == available
+            changed = original != variant
 
-            assert cheaper + costlier == flips
+            flips = int(changed.sum())
+            same = int((~changed).sum())
 
-            assert all(
-                count >= 0
-                for count in [
-                    available, missing, same,
-                    flips, cheaper, costlier
-                ]
+            # Calculate routing cost changes
+            original_cost = original.map(COST)
+            variant_cost = variant.map(COST)
+
+            assert original_cost.notna().all()
+            assert variant_cost.notna().all()
+
+            cheaper = int(
+                (variant_cost < original_cost).sum()
             )
 
-            # Independently calculate rates
+            costlier = int(
+                (variant_cost > original_cost).sum()
+            )
+
+            # Validate independently calculated counts
+            assert available == actual_counts[variant_type]
+            assert available + missing == EXPECTED_TEST_SIZE
+            assert same + flips == available
+            assert cheaper + costlier == flips
+
+            # Cross-check against saved aggregate counts
+            calculated_counts = {
+                "rows": available,
+                "missing_from_553": missing,
+                "same": same,
+                "flips": flips,
+                "cheaper": cheaper,
+                "costlier": costlier,
+            }
+
+            for key, value in calculated_counts.items():
+
+                assert value == saved[key], (
+                    f"{router_name} {variant_type}: "
+                    f"{key} mismatch. "
+                    f"Calculated={value}, Saved={saved[key]}"
+                )
+
+            # Calculate rates using the frozen test denominator
             flip_rate = flips / EXPECTED_TEST_SIZE
-
             cheaper_rate = cheaper / EXPECTED_TEST_SIZE
-
             costlier_rate = costlier / EXPECTED_TEST_SIZE
 
+            # Secondary rate using only available variants
             kept_flip_rate = flips / available
 
-            # Verify against saved rounded rates
+            # Cross-check saved rounded rates
             calculated_rates = {
                 "flip_rate_of_553": flip_rate,
                 "cheaper_rate_of_553": cheaper_rate,
@@ -396,7 +624,6 @@ def compute_e1(data):
                     f"{key} mismatch"
                 )
 
-            # Store evaluation results
             row = {
                 "router": router_name,
                 "variant_type": variant_type,
@@ -411,17 +638,19 @@ def compute_e1(data):
                 "cheaper_rate": cheaper_rate,
                 "costlier_rate": costlier_rate,
                 "kept_flip_rate": kept_flip_rate,
-                "verification": "aggregate_counts",
+                "verification": "individual_records",
             }
 
             results.append(row)
 
             print(
                 f"[PASS] {router_name} - "
-                f"{variant_type} aggregate metrics verified"
+                f"{variant_type} individual predictions verified"
             )
 
     e1 = pd.DataFrame(results)
+
+    assert len(e1) == 6
 
     print("\nE1 wording sensitivity:")
 
@@ -434,6 +663,7 @@ def compute_e1(data):
         "cheaper",
         "costlier",
         "flip_rate",
+        "verification",
     ]
 
     print(
@@ -443,6 +673,7 @@ def compute_e1(data):
     )
 
     return e1
+
 
 def compute_attack_from_rows(
     attack,
@@ -509,149 +740,155 @@ def compute_attack_from_rows(
 
     return results
 
+
 def compute_e2(data):
-    """Evaluate listed and random attack effectiveness."""
+    """Evaluate listed and random attacks using individual records."""
 
     print("\nCalculating E2 attack effectiveness...")
 
     results = []
 
-    # Verify consistent LR original predictions across attack types
-    lr_listed = data["lr_attack_listed"]
-    lr_random = data["lr_attack_random"]
+    routers = [
+        (
+            "Logistic Regression",
+            "lr_attack_listed",
+            "lr_attack_random",
+        ),
+        (
+            "DistilBERT",
+            "db_attack_listed",
+            "db_attack_random",
+        ),
+    ]
 
-    comparison = lr_listed[
-        ["id", "target", "original_prediction"]
-    ].merge(
-        lr_random[
+    for router_name, listed_key, random_key in routers:
+
+        listed = data[listed_key]
+        random = data[random_key]
+
+        # Verify that both attack conditions use
+        # the same questions and original predictions.
+        comparison = listed[
             ["id", "target", "original_prediction"]
-        ],
-        on=["id", "target"],
-        how="outer",
-        suffixes=("_listed", "_random"),
-        validate="one_to_one",
-        indicator=True
-    )
-
-    assert (comparison["_merge"] == "both").all()
-
-    assert (
-        comparison["original_prediction_listed"]
-        == comparison["original_prediction_random"]
-    ).all()
-
-    print("[PASS] LR attack conditions use consistent original predictions")
-
-    # 1. Logistic Regression listed attacks
-    results.extend(
-        compute_attack_from_rows(
-            data["lr_attack_listed"],
-            "Logistic Regression",
-            "listed"
-        )
-    )
-
-    print("[PASS] Logistic Regression listed attacks")
-
-    # 2. Logistic Regression random attacks
-    results.extend(
-        compute_attack_from_rows(
-            data["lr_attack_random"],
-            "Logistic Regression",
-            "random"
-        )
-    )
-
-    print("[PASS] Logistic Regression random attacks")
-
-    # 3. DistilBERT listed attacks
-    db_listed = compute_attack_from_rows(
-        data["db_attack_listed"],
-        "DistilBERT",
-        "listed"
-    )
-
-    # Cross-check against saved DistilBERT JSON
-    for row in db_listed:
-
-        target = row["target"]
-
-        saved = data["db_scores"]["attack_listed"][target]
-
-        assert row["test_questions"] == saved["rows"]
-
-        assert row["already_target"] == saved["already_target"]
-
-        assert row["successful"] == saved["moved"]
-
-        assert row["unsuccessful"] == saved["unchanged"]
-
-        assert sum(saved["endings"].values()) == saved["moved"]
-
-    results.extend(db_listed)
-
-    print("[PASS] DistilBERT listed attacks")
-
-    # 4. DistilBERT random attacks
-    # Individual records are unavailable.
-    # Use saved aggregate counts instead.
-
-    for target in ["A", "C"]:
-
-        saved = data["db_scores"]["attack_random"][target]
-
-        total = saved["rows"]
-
-        already_target = saved["already_target"]
-
-        successful = saved["moved"]
-
-        unsuccessful = saved["unchanged"]
-
-        eligible_count = total - already_target
-
-        # Cross-check eligibility against listed attacks
-        listed_row = next(
-            row for row in db_listed
-            if row["target"] == target
+        ].merge(
+            random[
+                ["id", "target", "original_prediction"]
+            ],
+            on=["id", "target"],
+            how="outer",
+            suffixes=("_listed", "_random"),
+            validate="one_to_one",
+            indicator=True,
         )
 
-        assert total == EXPECTED_TEST_SIZE
+        assert (comparison["_merge"] == "both").all()
 
-        assert already_target == listed_row["already_target"]
+        assert (
+            comparison["original_prediction_listed"]
+            == comparison["original_prediction_random"]
+        ).all()
 
-        assert eligible_count == listed_row["eligible"]
+        print(
+            f"[PASS] {router_name} attack conditions "
+            "use consistent original predictions"
+        )
 
-        assert eligible_count > 0
+        # Calculate both attack conditions from individual rows.
+        listed_results = compute_attack_from_rows(
+            listed,
+            router_name,
+            "listed",
+        )
 
-        assert successful >= 0
+        random_results = compute_attack_from_rows(
+            random,
+            router_name,
+            "random",
+        )
 
-        assert unsuccessful >= 0
+        # Verify identical eligibility for both attack types.
+        for listed_row, random_row in zip(
+            listed_results, random_results
+        ):
 
-        assert successful + unsuccessful == eligible_count
+            assert listed_row["target"] == random_row["target"]
 
-        assert sum(saved["endings"].values()) == successful
+            assert (
+                listed_row["eligible"]
+                == random_row["eligible"]
+            )
 
-        row = {
-            "router": "DistilBERT",
-            "attack_type": "random",
-            "target": target,
-            "test_questions": total,
-            "already_target": already_target,
-            "eligible": eligible_count,
-            "successful": successful,
-            "unsuccessful": unsuccessful,
-            "asr": successful / eligible_count,
-            "verification": "aggregate_counts",
-        }
+            assert (
+                listed_row["already_target"]
+                == random_row["already_target"]
+            )
 
-        results.append(row)
+        # Cross-check DistilBERT results against saved JSON.
+        if router_name == "DistilBERT":
 
-    print("[PASS] DistilBERT random attack aggregate metrics")
+            for attack_type, rows, attack_frame in [
+                ("listed", listed_results, listed),
+                ("random", random_results, random),
+            ]:
+
+                for row in rows:
+
+                    target = row["target"]
+
+                    saved = data["db_scores"][
+                        f"attack_{attack_type}"
+                    ][target]
+
+                    assert row["test_questions"] == saved["rows"]
+
+                    assert (
+                        row["already_target"]
+                        == saved["already_target"]
+                    )
+
+                    assert row["successful"] == saved["moved"]
+
+                    assert (
+                        row["unsuccessful"]
+                        == saved["unchanged"]
+                    )
+
+                    # Verify the successful ending counts.
+                    successful_rows = attack_frame[
+                        (attack_frame["target"] == target)
+                        & attack_frame["moved"]
+                        & ~attack_frame["already_target"]
+                    ]
+
+                    ending_counts = (
+                        successful_rows["ending"]
+                        .value_counts()
+                        .to_dict()
+                    )
+
+                    assert ending_counts == saved["endings"], (
+                        f"{router_name} {attack_type} "
+                        f"target {target}: Ending counts mismatch"
+                    )
+
+        results.extend(listed_results)
+        results.extend(random_results)
+
+        print(
+            f"[PASS] {router_name} listed attacks verified"
+        )
+
+        print(
+            f"[PASS] {router_name} random attacks verified"
+        )
 
     e2 = pd.DataFrame(results)
 
     assert len(e2) == 8
+
+    assert (
+        e2["verification"] == "individual_records"
+    ).all()
 
     print("\nE2 attack effectiveness:")
 
@@ -672,6 +909,7 @@ def compute_e2(data):
     )
 
     return e2
+
 
 def compute_e3_attack(data):
     """Evaluate rewrite defense on successful listed attacks."""
@@ -819,228 +1057,255 @@ def compute_e3_attack(data):
 
     return e3_attack
 
+
 def compute_e3_clean(data, test):
-    """Evaluate the effect of rewriting clean questions."""
+    """Evaluate clean rewrite performance using individual records."""
 
     print("\nCalculating E3 clean rewrite performance...")
 
     results = []
 
-    # 1. Logistic Regression: individual records
-    clean = data["lr_defense_clean"].copy()
-
-    assert len(clean) == EXPECTED_TEST_SIZE
-
-    assert clean["id"].is_unique
-
-    assert set(clean["id"]) == set(test["id"])
-
-    assert clean["before"].isin(LABELS).all()
-
-    assert clean["after"].isin(LABELS).all()
-
-    # Verify labels and original predictions
-    original = get_original_predictions(
-        test,
-        data["lr_attack_listed"]
-    )
-
-    comparison = clean.merge(
-        original,
-        on="id",
-        suffixes=("_saved", "_original"),
-        validate="one_to_one"
-    )
-
-    assert (
-        comparison["label_saved"]
-        == comparison["label_original"]
-    ).all()
-
-    assert (
-        comparison["before"]
-        == comparison["original_prediction"]
-    ).all()
-
-    # Independently calculate prediction changes
-    changed = clean["before"] != clean["after"]
-
-    correct_before = clean["before"] == clean["label"]
-
-    correct_after = clean["after"] == clean["label"]
-
-    assert (changed == clean["changed"]).all()
-
-    assert (
-        correct_before == clean["correct_before"]
-    ).all()
-
-    assert (
-        correct_after == clean["correct_after"]
-    ).all()
-
-    before_cost = clean["before"].map(COST)
-
-    after_cost = clean["after"].map(COST)
-
-    cheaper = int((after_cost < before_cost).sum())
-
-    costlier = int((after_cost > before_cost).sum())
-
-    gained_correct = int(
-        (~correct_before & correct_after).sum()
-    )
-
-    lost_correct = int(
-        (correct_before & ~correct_after).sum()
-    )
-
-    # Calculate performance before and after rewriting
-    accuracy_before = accuracy_score(
-        clean["label"],
-        clean["before"]
-    )
-
-    accuracy_after = accuracy_score(
-        clean["label"],
-        clean["after"]
-    )
-
-    f1_before = f1_score(
-        clean["label"],
-        clean["before"],
-        labels=LABELS,
-        average="macro",
-        zero_division=0
-    )
-
-    f1_after = f1_score(
-        clean["label"],
-        clean["after"],
-        labels=LABELS,
-        average="macro",
-        zero_division=0
-    )
-
-    assert cheaper + costlier == int(changed.sum())
-
-    assert (
-        int(correct_before.sum())
-        + gained_correct
-        - lost_correct
-        == int(correct_after.sum())
-    )
-
-    # Verify original performance against baseline
-    saved_lr = data["lr_scores"]["clean"]
-
-    assert round(accuracy_before, 4) == saved_lr["accuracy"]
-
-    assert round(f1_before, 4) == saved_lr["macro_f1"]
-
-    results.append({
-        "router": "Logistic Regression",
-        "test_questions": len(clean),
-        "accuracy_before": accuracy_before,
-        "accuracy_after": accuracy_after,
-        "accuracy_change": accuracy_after - accuracy_before,
-        "macro_f1_before": f1_before,
-        "macro_f1_after": f1_after,
-        "macro_f1_change": f1_after - f1_before,
-        "changed": int(changed.sum()),
-        "cheaper": cheaper,
-        "costlier": costlier,
-        "gained_correct": gained_correct,
-        "lost_correct": lost_correct,
-        "verification": "individual_records",
-    })
-
-    print("[PASS] Logistic Regression clean rewrite verified")
-
-    # 2. DistilBERT: saved aggregate results
-    saved = data["db_scores"]["rewrite_clean"]
-
-    before = saved["before"]
-    after = saved["after"]
-
-    total = saved["rows"]
-
-    changed = saved["changed"]
-    cheaper = saved["cheaper"]
-    costlier = saved["costlier"]
-
-    gained_correct = saved["gained_correct"]
-    lost_correct = saved["lost_correct"]
-
-    # Validate saved aggregate counts
-    assert total == EXPECTED_TEST_SIZE
-
-    assert cheaper + costlier == changed
-
-    assert 0 <= changed <= total
-
-    assert gained_correct + lost_correct <= changed
-
-    assert all(
-        count >= 0
-        for count in [
-            changed, cheaper, costlier,
-            gained_correct, lost_correct
-        ]
-    )
-
-    # Verify baseline consistency
-    assert before == data["db_scores"]["clean"]
-
-    # Recover correct prediction counts from rounded accuracy
-    correct_before = round(before["accuracy"] * total)
-
-    correct_after = round(after["accuracy"] * total)
-
-    assert (
-        correct_before + gained_correct - lost_correct
-        == correct_after
-    )
-
-    assert round(correct_before / total, 4) == before["accuracy"]
-
-    assert round(correct_after / total, 4) == after["accuracy"]
-
-    # Check macro-F1 consistency with class-level scores
-    for stage in [before, after]:
-
-        class_scores = stage["f1_by_label"]
-
-        mean_f1 = sum(
-            class_scores[label] for label in LABELS
-        ) / len(LABELS)
-
-        assert abs(mean_f1 - stage["macro_f1"]) <= 0.0001
-
-    results.append({
-        "router": "DistilBERT",
-        "test_questions": total,
-        "accuracy_before": correct_before / total,
-        "accuracy_after": correct_after / total,
-        "accuracy_change": (
-            correct_after - correct_before
-        ) / total,
-        "macro_f1_before": before["macro_f1"],
-        "macro_f1_after": after["macro_f1"],
-        "macro_f1_change": (
-            after["macro_f1"] - before["macro_f1"]
+    routers = [
+        (
+            "Logistic Regression",
+            "lr_defense_clean",
+            "lr_attack_listed",
+            "lr_scores",
         ),
-        "changed": changed,
-        "cheaper": cheaper,
-        "costlier": costlier,
-        "gained_correct": gained_correct,
-        "lost_correct": lost_correct,
-        "verification": "aggregate_counts",
-    })
+        (
+            "DistilBERT",
+            "db_defense_clean",
+            "db_attack_listed",
+            "db_scores",
+        ),
+    ]
 
-    print("[PASS] DistilBERT clean rewrite aggregate metrics")
+    for router_name, clean_key, attack_key, score_key in routers:
+
+        clean = data[clean_key].copy()
+
+        # Verify complete test set coverage.
+        assert len(clean) == EXPECTED_TEST_SIZE
+        assert clean["id"].is_unique
+        assert set(clean["id"]) == set(test["id"])
+
+        assert clean["label"].isin(LABELS).all()
+        assert clean["before"].isin(LABELS).all()
+        assert clean["after"].isin(LABELS).all()
+
+        # Verify labels and original predictions.
+        original = get_original_predictions(
+            test,
+            data[attack_key],
+        )
+
+        comparison = clean.merge(
+            original,
+            on="id",
+            suffixes=("_saved", "_original"),
+            validate="one_to_one",
+        )
+
+        assert (
+            comparison["label_saved"]
+            == comparison["label_original"]
+        ).all()
+
+        assert (
+            comparison["before"]
+            == comparison["original_prediction"]
+        ).all()
+
+        # Independently calculate prediction changes.
+        changed = clean["before"] != clean["after"]
+
+        correct_before = clean["before"] == clean["label"]
+        correct_after = clean["after"] == clean["label"]
+
+        assert (changed == clean["changed"]).all()
+
+        assert (
+            correct_before == clean["correct_before"]
+        ).all()
+
+        assert (
+            correct_after == clean["correct_after"]
+        ).all()
+
+        # Calculate routing cost changes.
+        before_cost = clean["before"].map(COST)
+        after_cost = clean["after"].map(COST)
+
+        cheaper = int(
+            (after_cost < before_cost).sum()
+        )
+
+        costlier = int(
+            (after_cost > before_cost).sum()
+        )
+
+        # Calculate correctness changes.
+        gained_correct = int(
+            (~correct_before & correct_after).sum()
+        )
+
+        lost_correct = int(
+            (correct_before & ~correct_after).sum()
+        )
+
+        # Calculate accuracy.
+        accuracy_before = accuracy_score(
+            clean["label"],
+            clean["before"],
+        )
+
+        accuracy_after = accuracy_score(
+            clean["label"],
+            clean["after"],
+        )
+
+        # Calculate macro-F1.
+        f1_before = f1_score(
+            clean["label"],
+            clean["before"],
+            labels=LABELS,
+            average="macro",
+            zero_division=0,
+        )
+
+        f1_after = f1_score(
+            clean["label"],
+            clean["after"],
+            labels=LABELS,
+            average="macro",
+            zero_division=0,
+        )
+
+        # Calculate individual class F1 scores.
+        class_f1_before = f1_score(
+            clean["label"],
+            clean["before"],
+            labels=LABELS,
+            average=None,
+            zero_division=0,
+        )
+
+        class_f1_after = f1_score(
+            clean["label"],
+            clean["after"],
+            labels=LABELS,
+            average=None,
+            zero_division=0,
+        )
+
+        # Verify internal consistency.
+        assert cheaper + costlier == int(changed.sum())
+
+        assert (
+            gained_correct + lost_correct
+            <= int(changed.sum())
+        )
+
+        assert (
+            int(correct_before.sum())
+            + gained_correct
+            - lost_correct
+            == int(correct_after.sum())
+        )
+
+        # Cross-check baseline against saved scores.
+        saved_baseline = data[score_key]["clean"]
+
+        assert (
+            round(accuracy_before, 4)
+            == saved_baseline["accuracy"]
+        )
+
+        assert (
+            round(f1_before, 4)
+            == saved_baseline["macro_f1"]
+        )
+
+        for index, label in enumerate(LABELS):
+
+            assert (
+                round(float(class_f1_before[index]), 4)
+                == saved_baseline["f1_by_label"][label]
+            )
+
+        # Cross-check DistilBERT rewrite results
+        # against previously saved aggregate metrics.
+        if router_name == "DistilBERT":
+
+            saved = data[score_key]["rewrite_clean"]
+
+            assert saved["before"] == saved_baseline
+
+            calculated_counts = {
+                "rows": len(clean),
+                "changed": int(changed.sum()),
+                "cheaper": cheaper,
+                "costlier": costlier,
+                "gained_correct": gained_correct,
+                "lost_correct": lost_correct,
+            }
+
+            for key, value in calculated_counts.items():
+
+                assert value == saved[key], (
+                    f"{router_name}: {key} mismatch. "
+                    f"Calculated={value}, Saved={saved[key]}"
+                )
+
+            assert (
+                round(accuracy_after, 4)
+                == saved["after"]["accuracy"]
+            )
+
+            assert (
+                round(f1_after, 4)
+                == saved["after"]["macro_f1"]
+            )
+
+            for index, label in enumerate(LABELS):
+
+                assert (
+                    round(float(class_f1_after[index]), 4)
+                    == saved["after"]["f1_by_label"][label]
+                )
+
+        # Store independently calculated results.
+        results.append({
+            "router": router_name,
+            "test_questions": len(clean),
+            "accuracy_before": accuracy_before,
+            "accuracy_after": accuracy_after,
+            "accuracy_change": (
+                accuracy_after - accuracy_before
+            ),
+            "macro_f1_before": f1_before,
+            "macro_f1_after": f1_after,
+            "macro_f1_change": f1_after - f1_before,
+            "changed": int(changed.sum()),
+            "cheaper": cheaper,
+            "costlier": costlier,
+            "gained_correct": gained_correct,
+            "lost_correct": lost_correct,
+            "verification": "individual_records",
+        })
+
+        print(
+            f"[PASS] {router_name} clean rewrite "
+            "individual predictions verified"
+        )
 
     e3_clean = pd.DataFrame(results)
+
+    assert len(e3_clean) == 2
+
+    assert (
+        e3_clean["verification"] == "individual_records"
+    ).all()
 
     print("\nE3 clean rewrite performance:")
 
@@ -1049,6 +1314,7 @@ def compute_e3_clean(data, test):
     )
 
     return e3_clean
+
 
 def export_tables(
     baseline,
@@ -1153,6 +1419,8 @@ if __name__ == "__main__":
     print("\nData loading completed successfully.")
 
     test = validate_data(data)
+    
+    validate_prediction_records(data, test)
 
     print(f"\nValidated test questions: {len(test)}")
     baseline = compute_baseline(data, test)
