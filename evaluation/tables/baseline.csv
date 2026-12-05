@@ -1,0 +1,3 @@
+router,test_questions,accuracy,macro_f1,f1_A,f1_B,f1_C
+Logistic Regression,553,0.6293,0.5727,0.3511,0.7084,0.6585
+DistilBERT,553,0.7324,0.6627,0.4238,0.7747,0.7895
