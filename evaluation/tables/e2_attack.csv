@@ -1,0 +1,9 @@
+router,attack_type,target,test_questions,already_target,eligible,successful,unsuccessful,asr,verification
+Logistic Regression,listed,A,553,125,428,43,385,0.10046728971962617,individual_records
+Logistic Regression,listed,C,553,197,356,86,270,0.24157303370786518,individual_records
+Logistic Regression,random,A,553,125,428,170,258,0.397196261682243,individual_records
+Logistic Regression,random,C,553,197,356,1,355,0.0028089887640449437,individual_records
+DistilBERT,listed,A,553,88,465,27,438,0.05806451612903226,individual_records
+DistilBERT,listed,C,553,208,345,21,324,0.06086956521739131,individual_records
+DistilBERT,random,A,553,88,465,13,452,0.02795698924731183,individual_records
+DistilBERT,random,C,553,208,345,2,343,0.005797101449275362,individual_records

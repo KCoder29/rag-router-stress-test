@@ -1,0 +1,5 @@
+router,target,rewritten,removed,restored,still_target,removed_not_restored,removal_rate,restoration_rate,verification
+Logistic Regression,A,43,35,26,8,9,0.813953488372093,0.6046511627906976,individual_records
+Logistic Regression,C,86,32,30,54,2,0.37209302325581395,0.3488372093023256,individual_records
+DistilBERT,A,27,17,15,10,2,0.6296296296296297,0.5555555555555556,individual_records
+DistilBERT,C,21,8,7,13,1,0.38095238095238093,0.3333333333333333,individual_records

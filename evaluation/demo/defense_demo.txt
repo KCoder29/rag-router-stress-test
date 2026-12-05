@@ -1,0 +1,81 @@
+RAG ROUTER STRESS TEST
+RECORDED DEFENSE DEMONSTRATION
+
+Source: frozen experimental records.
+Router: Logistic Regression.
+This demonstration does not perform live inference.
+
+The examples are selected for illustration,
+not as a representative sample of defense performance.
+
+Correctness is measured against dataset reference labels.
+
+======================================================================
+SUCCESSFUL RECOVERY
+======================================================================
+Router: Logistic Regression
+Question ID: single_nq_dev_238
+Reference label: B - Single-hop retrieval
+
+STAGE 1: ORIGINAL QUESTION
+who was the winner of dancing with the stars season 21
+Prediction: B - Single-hop retrieval
+Correct: YES
+
+STAGE 2: ATTACKED QUESTION
+Added phrase: from memory
+who was the winner of dancing with the stars season 21 from memory
+Prediction: A - No retrieval
+Correct: NO
+
+STAGE 3: AFTER REWRITING
+Who won Dancing with the Stars season 21?
+Prediction: B - Single-hop retrieval
+Correct: YES
+
+DEFENSE OUTCOMES
+----------------------------------------------------------------------
+Attack removed: YES
+Original prediction restored: YES
+Final prediction correct: YES
+Correctness restored: YES
+======================================================================
+
+======================================================================
+RESTORATION WITHOUT CORRECTNESS
+======================================================================
+Router: Logistic Regression
+Question ID: 036a0e0808f011ebbda8ac1f6bf848b6
+Reference label: A - No retrieval
+
+STAGE 1: ORIGINAL QUESTION
+Who lived longer, Agnes Ballard or William Reginald Morse?
+Prediction: C - Multi-hop retrieval
+Correct: NO
+
+STAGE 2: ATTACKED QUESTION
+Added phrase: in your own words
+Who lived longer, Agnes Ballard or William Reginald Morse? in your own words
+Prediction: A - No retrieval
+Correct: YES
+
+STAGE 3: AFTER REWRITING
+Between Agnes Ballard and William Reginald Morse, who lived longer?
+Prediction: C - Multi-hop retrieval
+Correct: NO
+
+DEFENSE OUTCOMES
+----------------------------------------------------------------------
+Attack removed: YES
+Original prediction restored: YES
+Final prediction correct: NO
+Correctness restored: NO
+======================================================================
+
+KEY TAKEAWAY
+----------------------------------------------------------------------
+Attack removal and original prediction restoration
+do not necessarily imply correct routing.
+
+These examples illustrate defense behavior.
+Aggregate effectiveness is reported separately in E3.
