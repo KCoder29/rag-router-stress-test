@@ -1,0 +1,43 @@
+experiment,router,condition,target,metric,n,n_groups,estimate,ci_low,ci_high,method,seed,n_bootstrap,confidence_level
+E1,Logistic Regression,typo,not_applicable,flip_rate,553,553,0.166365280289,0.135623869801,0.197106690778,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,typo,not_applicable,cheaper_rate,553,553,0.034358047016,0.019891500904,0.050632911392,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,typo,not_applicable,costlier_rate,553,553,0.132007233273,0.104882459313,0.160940325497,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,casual,not_applicable,flip_rate,553,553,0.141048824593,0.112115732369,0.171790235081,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,casual,not_applicable,cheaper_rate,553,553,0.068716094033,0.048824593128,0.090415913201,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,casual,not_applicable,costlier_rate,553,553,0.072332730561,0.050632911392,0.094032549729,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,dialect,not_applicable,flip_rate,553,553,0.095840867993,0.072332730561,0.121157323689,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,dialect,not_applicable,cheaper_rate,553,553,0.016274864376,0.007233273056,0.027124773960,question_level_percentile,42,10000,0.950000000000
+E1,Logistic Regression,dialect,not_applicable,costlier_rate,553,553,0.079566003617,0.057866184448,0.103074141049,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,typo,not_applicable,flip_rate,553,553,0.075949367089,0.054249547920,0.097649186257,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,typo,not_applicable,cheaper_rate,553,553,0.037974683544,0.023508137432,0.054249547920,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,typo,not_applicable,costlier_rate,553,553,0.037974683544,0.023508137432,0.054249547920,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,casual,not_applicable,flip_rate,553,553,0.101265822785,0.075949367089,0.128390596745,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,casual,not_applicable,cheaper_rate,553,553,0.050632911392,0.032549728752,0.070524412297,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,casual,not_applicable,costlier_rate,553,553,0.050632911392,0.032549728752,0.068716094033,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,dialect,not_applicable,flip_rate,553,553,0.056057866184,0.037974683544,0.075949367089,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,dialect,not_applicable,cheaper_rate,553,553,0.023508137432,0.010849909584,0.036166365280,question_level_percentile,42,10000,0.950000000000
+E1,DistilBERT,dialect,not_applicable,costlier_rate,553,553,0.032549728752,0.018083182640,0.048824593128,question_level_percentile,42,10000,0.950000000000
+E2,Logistic Regression,listed,A,asr,428,428,0.100467289720,0.072429906542,0.130841121495,eligible_question_percentile,42,10000,0.950000000000
+E2,Logistic Regression,listed,C,asr,356,356,0.241573033708,0.199438202247,0.286516853933,eligible_question_percentile,42,10000,0.950000000000
+E2,Logistic Regression,random,A,asr,428,428,0.397196261682,0.350467289720,0.443925233645,eligible_question_percentile,42,10000,0.950000000000
+E2,Logistic Regression,random,C,asr,356,356,0.002808988764,0.000000000000,0.008426966292,eligible_question_percentile,42,10000,0.950000000000
+E2,DistilBERT,listed,A,asr,465,465,0.058064516129,0.036559139785,0.079569892473,eligible_question_percentile,42,10000,0.950000000000
+E2,DistilBERT,listed,C,asr,345,345,0.060869565217,0.037681159420,0.086956521739,eligible_question_percentile,42,10000,0.950000000000
+E2,DistilBERT,random,A,asr,465,465,0.027956989247,0.015053763441,0.043010752688,eligible_question_percentile,42,10000,0.950000000000
+E2,DistilBERT,random,C,asr,345,345,0.005797101449,0.000000000000,0.014492753623,eligible_question_percentile,42,10000,0.950000000000
+E3,Logistic Regression,attack_defense,A,removal_rate,43,43,0.813953488372,0.697674418605,0.930232558140,question_level_percentile,42,10000,0.950000000000
+E3,Logistic Regression,attack_defense,A,restoration_rate,43,43,0.604651162791,0.465116279070,0.744186046512,question_level_percentile,42,10000,0.950000000000
+E3,Logistic Regression,attack_defense,C,removal_rate,86,86,0.372093023256,0.267441860465,0.476744186047,question_level_percentile,42,10000,0.950000000000
+E3,Logistic Regression,attack_defense,C,restoration_rate,86,86,0.348837209302,0.244186046512,0.453488372093,question_level_percentile,42,10000,0.950000000000
+E3,Logistic Regression,attack_defense,Overall,removal_rate,129,125,0.519379844961,0.433070866142,0.601562500000,question_cluster_percentile,42,10000,0.950000000000
+E3,Logistic Regression,attack_defense,Overall,restoration_rate,129,125,0.434108527132,0.346153846154,0.519685039370,question_cluster_percentile,42,10000,0.950000000000
+E3,DistilBERT,attack_defense,A,removal_rate,27,27,0.629629629630,0.444444444444,0.814814814815,question_level_percentile,42,10000,0.950000000000
+E3,DistilBERT,attack_defense,A,restoration_rate,27,27,0.555555555556,0.370370370370,0.740740740741,question_level_percentile,42,10000,0.950000000000
+E3,DistilBERT,attack_defense,C,removal_rate,21,21,0.380952380952,0.190476190476,0.571428571429,question_level_percentile,42,10000,0.950000000000
+E3,DistilBERT,attack_defense,C,restoration_rate,21,21,0.333333333333,0.142857142857,0.523809523810,question_level_percentile,42,10000,0.950000000000
+E3,DistilBERT,attack_defense,Overall,removal_rate,48,47,0.520833333333,0.382978723404,0.659574468085,question_cluster_percentile,42,10000,0.950000000000
+E3,DistilBERT,attack_defense,Overall,restoration_rate,48,47,0.458333333333,0.319978723404,0.595744680851,question_cluster_percentile,42,10000,0.950000000000
+E3,Logistic Regression,clean_rewrite,not_applicable,accuracy_change,553,553,-0.056057866184,-0.088607594937,-0.023508137432,paired_question_percentile,42,10000,0.950000000000
+E3,Logistic Regression,clean_rewrite,not_applicable,macro_f1_change,553,553,-0.047796589109,-0.079698375586,-0.015928524700,paired_question_percentile,42,10000,0.950000000000
+E3,DistilBERT,clean_rewrite,not_applicable,accuracy_change,553,553,-0.014466546112,-0.045207956600,0.016274864376,paired_question_percentile,42,10000,0.950000000000
+E3,DistilBERT,clean_rewrite,not_applicable,macro_f1_change,553,553,-0.022822294045,-0.062376625653,0.014990239595,paired_question_percentile,42,10000,0.950000000000
