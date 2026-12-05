@@ -128,6 +128,21 @@ One laptop demo row is in `defense_rewrite.parquet`: id `036a0e0808f011ebbda8ac1
 - **No bootstrap intervals, charts, demo, or written report yet.** Those are Kritika's part.
 - **The DistilBERT weight file is not in git.** The counts above are. PCA of the embeddings is optional. The team plan drops that figure first if time is short.
 
+### Row-level files for bootstrap
+
+The JSON files above are totals. These tables are one row per question, for resampling. A question with no kept variant is absent from `variant_predictions.parquet`. Count that question as not flipped when the denominator is 553.
+
+| File | What each row is |
+|---|---|
+| `data/processed/variant_predictions.parquet` | `id`, `variant_type`, `router` (`logistic_regression` or `distilbert`), `original_prediction`, `variant_prediction` |
+| `data/processed/distilbert_attack.parquet` | Listed-phrase attack for DistilBERT, one row per question and target. Includes `new_prediction` |
+| `data/processed/distilbert_attack_random.parquet` | Same columns for the seed-0 random endings |
+| `data/processed/distilbert_defense_clean.parquet` | DistilBERT on the 553 original questions and on their plain rewrites: `before`, `after`, `label` |
+| `data/processed/attack_search.parquet` and `attack_random.parquet` | The same attack rows for the laptop router |
+| `data/processed/defense_clean.parquet` | Laptop router `before` and `after` the plain rewrite of the 553 original questions |
+
+`defense_clean.parquet` is the laptop router. `distilbert_defense_clean.parquet` is DistilBERT. The two `before` columns are not interchangeable.
+
 ## Kritika — charts, demo, and report
 
 Work on a branch. Shreya reviews and merges to `main`. Read the tables above. Do not change labels, the question split, the variant file, the attack files, the defense files, or the saved weights.
@@ -135,7 +150,7 @@ Work on a branch. Shreya reviews and merges to `main`. Read the tables above. Do
 1. One E1 chart with both routers. Keep the cheaper and costlier split. Say that the rate is out of 553, and that dialect and casual are missing some rows.
 2. One E2 chart with both routers, A and C separate. For the laptop router, random words moved more questions toward A, and the listed phrases moved more toward C. For DistilBERT, the listed phrases moved more toward both A and C.
 3. One E3 chart for attack removal, and one for the change in macro-F1 on the 553 ordinary questions. Include the roughly 4.5 seconds per rewritten question.
-4. Add a 95% bootstrap interval on the flip rates and move rates. Resample the saved rows. Do not call the language model again, and do not refit either router.
+4. Add a 95% bootstrap interval on the flip rates and move rates. Resample the row-level files above. Do not call the language model again, and do not refit either router.
 5. Demo one question with the defense off and on. The Agnes Ballard row above is a ready laptop example. A fuller demo can also show one typo, one casual wording, and one dialect wording of a single test id from `variants.parquet`.
 6. In the report, state that the rewrite was not applied to the wording variants.
 7. PCA of the embeddings is optional.
