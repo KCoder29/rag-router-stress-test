@@ -193,7 +193,7 @@ def validate_data(data):
         "lr_defense_clean",
         "db_defense_clean",
     ]
-    
+
 
     for name in defense_files:
 
@@ -1419,7 +1419,7 @@ if __name__ == "__main__":
     print("\nData loading completed successfully.")
 
     test = validate_data(data)
-    
+
     validate_prediction_records(data, test)
 
     print(f"\nValidated test questions: {len(test)}")
@@ -1428,7 +1428,7 @@ if __name__ == "__main__":
     e2 = compute_e2(data)
     e3_attack = compute_e3_attack(data)
     e3_clean = compute_e3_clean(data, test)
-    
+
     export_tables(
         baseline,
         e1,
